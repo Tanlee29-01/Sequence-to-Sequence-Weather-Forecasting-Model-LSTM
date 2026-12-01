@@ -371,6 +371,14 @@ class ModelEvaluator:
             first_batch, num_runs=benchmark_runs, warmup=warmup_runs
         )
 
+        # Đếm tổng số tham số và dung lượng file checkpoint (.pth) trên đĩa
+        num_params = int(sum(p.numel() for p in self.model.parameters()))
+        ckpt_size_mb = (
+            round(os.path.getsize(checkpoint_path) / (1024 * 1024), 2)
+            if checkpoint_path and os.path.exists(checkpoint_path)
+            else 0.0
+        )
+
         ver = (version or "").strip()
         artifact_prefix = self._build_artifact_prefix(model_name, ver)
 
@@ -380,6 +388,8 @@ class ModelEvaluator:
             **metrics,
             **horizon_metrics,
             **perf,
+            "Parameters": num_params,
+            "Checkpoint_Size_MB": ckpt_size_mb,
             "Checkpoint_Path": checkpoint_path,
             "Checkpoint_SHA256": checkpoint_sha256,
             "Config_Path": config_path,
@@ -391,6 +401,10 @@ class ModelEvaluator:
             "Test_Samples": int(y_true_degC.shape[0]),
         }
 
+        # Lưu trữ tạm mảng mẫu 0 phục vụ vẽ biểu đồ đối đầu đa mô hình (nếu gọi từ batch compare)
+        self._last_sample0_true = y_true_degC[0].copy()
+        self._last_sample0_pred = y_pred_degC[0].copy()
+
         # Lưu kết quả dạng JSON & CSV (upsert theo khóa phức hợp Model + Version)
         self.save_results(full_results, model_name=model_name, version=ver)
 
@@ -401,11 +415,24 @@ class ModelEvaluator:
                 accuracy_test=metrics["accuracy_test"],
             )
 
-        # Vẽ biểu đồ mẫu dự báo 72h
+        # Vẽ biểu đồ mẫu dự báo 72h (mẫu 0)
         self.plot_forecast_sample(
             y_true=y_true_degC[0],
             y_pred=y_pred_degC[0],
             model_name=artifact_prefix,
+        )
+
+        # Vẽ biểu đồ ca lỗi nặng nhất (Worst-case theo MAE mẫu) để phân tích chênh lệch RMSE vs MAE
+        y_t_2d = self._to_2d_time_series(y_true_degC, "y_true_degC")
+        y_p_2d = self._to_2d_time_series(y_pred_degC, "y_pred_degC")
+        sample_maes = np.mean(np.abs(y_t_2d - y_p_2d), axis=1)
+        worst_idx = int(np.argmax(sample_maes))
+        self.plot_forecast_sample(
+            y_true=y_true_degC[worst_idx],
+            y_pred=y_pred_degC[worst_idx],
+            model_name=artifact_prefix,
+            sample_idx=worst_idx,
+            filename_suffix="worst_case",
         )
 
         # Vẽ Attention Heatmap nếu mô hình có Attention
@@ -423,6 +450,7 @@ class ModelEvaluator:
         y_pred: np.ndarray,
         model_name: str,
         sample_idx: int = 0,
+        filename_suffix: str = "",
     ) -> str:
         """Vẽ biểu đồ đường so sánh giữa 72 giờ nhiệt độ thực tế và nhiệt độ dự báo.
         - Hàm này thực hiện: Tạo hình vẽ so sánh, ghi rõ các mốc từ giờ +1 đến +72 và lưu thành file PNG trong thư mục kết quả.
@@ -431,33 +459,158 @@ class ModelEvaluator:
             + y_pred: Chuỗi nhiệt độ dự báo của một mẫu (°C), shape (72,) hoặc (72, 1).
             + model_name: Nhãn định danh mô hình/phiên bản đang thực nghiệm.
             + sample_idx: Chỉ số mẫu cần vẽ biểu đồ (mặc định 0).
+            + filename_suffix: Hậu tố bổ sung cho tên tệp (ví dụ 'worst_case').
         - Output:
             + save_path: Đường dẫn file PNG đã lưu trữ thành công.
         """
         fig, ax = plt.subplots(figsize=(11, 4))
-        hours = np.arange(1, len(y_true) + 1)
+        yt = y_true.flatten()
+        yp = y_pred.flatten()
+        hours = np.arange(1, len(yt) + 1)
 
-        ax.plot(hours, y_true.flatten(), label="Thực tế (Ground Truth)", color="#1f77b4", linewidth=2.5)
-        ax.plot(hours, y_pred.flatten(), label=f"Dự báo ({model_name})", color="#d62728", linestyle="--", linewidth=2.0)
+        sample_mae = float(np.mean(np.abs(yt - yp)))
+        sample_rmse = float(np.sqrt(np.mean((yt - yp) ** 2)))
+
+        ax.plot(hours, yt, label="Thực tế (Ground Truth)", color="#1f77b4", linewidth=2.5)
+        ax.plot(hours, yp, label=f"Dự báo ({model_name})", color="#d62728", linestyle="--", linewidth=2.0)
 
         # Vùng dung sai ±1.5°C
         ax.fill_between(
             hours,
-            y_true.flatten() - self.tolerance_degC,
-            y_true.flatten() + self.tolerance_degC,
+            yt - self.tolerance_degC,
+            yt + self.tolerance_degC,
             color="#1f77b4",
             alpha=0.15,
             label=f"Dung sai ±{self.tolerance_degC}°C",
         )
 
-        ax.set_title(f"Dự báo nhiệt độ 72 giờ (3 ngày) trên tập Test - {model_name}")
+        title_tag = " [Worst-case]" if filename_suffix == "worst_case" else ""
+        ax.set_title(
+            f"Dự báo nhiệt độ 72 giờ (Sample #{sample_idx}{title_tag}) - {model_name} "
+            f"| MAE={sample_mae:.2f}°C, RMSE={sample_rmse:.2f}°C"
+        )
         ax.set_xlabel("Thời gian trong tương lai (+1h đến +72h)")
         ax.set_ylabel("Nhiệt độ (°C)")
         ax.grid(True, linestyle=":", alpha=0.6)
         ax.legend()
         plt.tight_layout()
 
-        save_path = os.path.join(self.run_dir, f"{model_name}_sample_{sample_idx}_forecast.png")
+        suffix = f"_{filename_suffix}" if filename_suffix else ""
+        save_path = os.path.join(self.run_dir, f"{model_name}{suffix}_sample_{sample_idx}_forecast.png")
+        plt.savefig(save_path, dpi=300)
+        plt.close(fig)
+        return save_path
+
+    @staticmethod
+    def plot_models_comparison(
+        y_true: np.ndarray,
+        preds_by_model: Dict[str, np.ndarray],
+        save_dir: str,
+        tolerance_degC: float = 1.5,
+        sample_idx: int = 0,
+    ) -> str:
+        """Vẽ biểu đồ ghép so sánh trực diện các kiến trúc mô hình trên cùng một mẫu 72 giờ.
+        - Hàm này thực hiện: Vẽ đường thực tế kèm vùng dung sai ±1.5°C và chồng đường dự báo của từng kiến trúc lên cùng một hệ trục.
+        - Input:
+            + y_true: Chuỗi nhiệt độ thực tế (°C), shape (72,) hoặc (72, 1).
+            + preds_by_model: Từ điển {nhãn_mô_hình: mảng_dự_báo_72h}.
+            + save_dir: Thư mục lưu tệp PNG đầu ra.
+            + tolerance_degC: Dung sai nhiệt độ (°C).
+            + sample_idx: Chỉ số mẫu đang trực quan hóa.
+        - Output:
+            + save_path: Đường dẫn file PNG so sánh đa mô hình.
+        """
+        os.makedirs(save_dir, exist_ok=True)
+        yt = np.asarray(y_true, dtype=np.float64).flatten()
+        hours = np.arange(1, len(yt) + 1)
+
+        palette = [
+            ("#d62728", "--"),
+            ("#2ca02c", "-."),
+            ("#ff7f0e", ":"),
+            ("#9467bd", "--"),
+        ]
+
+        fig, ax = plt.subplots(figsize=(12, 4.8))
+        ax.plot(hours, yt, label="Thực tế (Ground Truth)", color="#1f77b4", linewidth=2.6, zorder=5)
+        ax.fill_between(
+            hours,
+            yt - tolerance_degC,
+            yt + tolerance_degC,
+            color="#1f77b4",
+            alpha=0.12,
+            label=f"Dung sai ±{tolerance_degC}°C",
+        )
+
+        for idx, (label, yp_raw) in enumerate(preds_by_model.items()):
+            yp = np.asarray(yp_raw, dtype=np.float64).flatten()
+            color, ls = palette[idx % len(palette)]
+            mae = float(np.mean(np.abs(yt - yp)))
+            ax.plot(hours, yp, label=f"{label} (MAE={mae:.2f}°C)", color=color, linestyle=ls, linewidth=2.0)
+
+        ax.set_title(f"So sánh trực diện 3 kiến trúc dự báo nhiệt độ 72 giờ (Sample #{sample_idx} - Tập Test)")
+        ax.set_xlabel("Thời gian trong tương lai (+1h đến +72h)")
+        ax.set_ylabel("Nhiệt độ (°C)")
+        ax.grid(True, linestyle=":", alpha=0.6)
+        ax.legend(loc="best")
+        plt.tight_layout()
+
+        save_path = os.path.join(save_dir, f"comparison_3models_sample_{sample_idx}_forecast.png")
+        plt.savefig(save_path, dpi=300)
+        plt.close(fig)
+        return save_path
+
+    @staticmethod
+    def plot_horizon_comparison(
+        summary_rows: List[Dict[str, Union[float, int, str]]],
+        save_dir: str,
+    ) -> str:
+        """Vẽ biểu đồ cột so sánh sai số MAE theo từng khung thời gian (1-24h, 25-48h, 49-72h và Tổng 72h).
+        - Hàm này thực hiện: Gom nhóm MAE theo chân trời dự báo cho từng mô hình đại diện và xuất ảnh 300 DPI.
+        - Input:
+            + summary_rows: Danh sách kết quả đánh giá của các mô hình cần đối chiếu.
+            + save_dir: Thư mục lưu ảnh PNG.
+        - Output:
+            + save_path: Đường dẫn file PNG biểu đồ cột so sánh horizon.
+        """
+        os.makedirs(save_dir, exist_ok=True)
+        horizons = [
+            ("1–24h (Ngày 1)", "MAE_1_24h"),
+            ("25–48h (Ngày 2)", "MAE_25_48h"),
+            ("49–72h (Ngày 3)", "MAE_49_72h"),
+            ("Tổng thể 72h", "MAE"),
+        ]
+        x = np.arange(len(horizons))
+        n_models = max(len(summary_rows), 1)
+        width = 0.72 / n_models
+        colors = ["#2ca02c", "#d62728", "#ff7f0e", "#9467bd"]
+
+        fig, ax = plt.subplots(figsize=(11, 4.8))
+        for i, row in enumerate(summary_rows):
+            label = f"{row['Model']}_{row['Version']}" if row.get("Version") else str(row["Model"])
+            vals = [float(row.get(key, 0.0)) for _, key in horizons]
+            offset = (i - (n_models - 1) / 2.0) * width
+            bars = ax.bar(x + offset, vals, width=width, label=label, color=colors[i % len(colors)], alpha=0.88)
+            for bar, val in zip(bars, vals):
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2.0,
+                    bar.get_height() + 0.05,
+                    f"{val:.2f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8.5,
+                )
+
+        ax.axhline(2.0, color="#1f77b4", linestyle="--", linewidth=1.4, label="Ngưỡng tham chiếu MAE = 2.0°C")
+        ax.set_xticks(x)
+        ax.set_xticklabels([h[0] for h in horizons])
+        ax.set_ylabel("MAE (°C)")
+        ax.set_title("So sánh sai số MAE theo từng khung thời gian dự báo (Tập Test)")
+        ax.grid(axis="y", linestyle=":", alpha=0.6)
+        ax.legend(loc="upper left")
+        plt.tight_layout()
+
+        save_path = os.path.join(save_dir, "comparison_3models_horizon_mae.png")
         plt.savefig(save_path, dpi=300)
         plt.close(fig)
         return save_path

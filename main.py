@@ -445,6 +445,7 @@ def evaluate_model_version(
     explicit_ckpt: Optional[str] = None,
     run_name: Optional[str] = None,
     log_to_tensorboard: bool = True,
+    sample0_store: Optional[Dict] = None,
 ) -> Dict:
     """Thực thi quy trình đánh giá nghiêm ngặt cho đúng một cặp (base_model, version).
     - Hàm này thực hiện: Tìm checkpoint best của version (chặn ngay nếu thiếu để tránh random weights), nạp & kiểm tra khớp config.json, xác thực kiến trúc trước khi load_state_dict(..., strict=True), chấm điểm tổng thể/horizon và benchmark hiệu năng.
@@ -562,6 +563,11 @@ def evaluate_model_version(
             warmup_runs=warmup_runs,
             benchmark_runs=benchmark_runs,
         )
+
+        if sample0_store is not None:
+            sample0_store["run_dir"] = evaluator.run_dir
+            sample0_store["y_true"] = getattr(evaluator, "_last_sample0_true", None)
+            sample0_store[versioned_name] = getattr(evaluator, "_last_sample0_pred", None)
 
         if logger is not None:
             ckpt_epoch = int(ckpt_meta.get("epoch", train_cfg.get("epochs", 50)))
@@ -693,8 +699,10 @@ def run_pipeline(args) -> None:
                     f"[PROTOCOL] Device={device} | Batch_Size={batch_size} | Warmup={warmup_runs} "
                     f"| Benchmark_Runs={benchmark_runs} | Test_Samples={len(dm.test_dataset)}"
                 )
+                all_eval_results = []
+                sample0_store: Dict = {}
                 for base_model, version in targets:
-                    evaluate_model_version(
+                    res = evaluate_model_version(
                         base_model=base_model,
                         version=version,
                         config=config,
@@ -710,7 +718,40 @@ def run_pipeline(args) -> None:
                         explicit_ckpt=None,
                         run_name=getattr(args, "run_name", None),
                         log_to_tensorboard=True,
+                        sample0_store=sample0_store,
                     )
+                    all_eval_results.append(res)
+
+                # Chọn phiên bản tốt nhất (MAE nhỏ nhất) cho từng kiến trúc để vẽ biểu đồ đối đầu 3 mô hình
+                best_per_arch: Dict[str, Dict] = {}
+                for r in all_eval_results:
+                    m = str(r["Model"])
+                    if m not in best_per_arch or float(r["MAE"]) < float(best_per_arch[m]["MAE"]):
+                        best_per_arch[m] = r
+
+                run_dir = sample0_store.get("run_dir")
+                y_true_s0 = sample0_store.get("y_true")
+                if run_dir and y_true_s0 is not None and len(best_per_arch) >= 2:
+                    ordered_rows = [best_per_arch[m] for m in VALID_MODELS if m in best_per_arch]
+                    preds_by_model = {}
+                    for r in ordered_rows:
+                        key = f"{r['Model']}_{r['Version']}"
+                        if key in sample0_store and sample0_store[key] is not None:
+                            preds_by_model[key] = sample0_store[key]
+                    if preds_by_model:
+                        cmp_path = ModelEvaluator.plot_models_comparison(
+                            y_true=y_true_s0,
+                            preds_by_model=preds_by_model,
+                            save_dir=run_dir,
+                            tolerance_degC=float(eval_cfg.get("tolerance_degC", 1.5)),
+                            sample_idx=0,
+                        )
+                        print(f"[COMPARE] Đã xuất biểu đồ ghép 3 mô hình: {cmp_path}")
+                    bar_path = ModelEvaluator.plot_horizon_comparison(
+                        summary_rows=ordered_rows,
+                        save_dir=run_dir,
+                    )
+                    print(f"[COMPARE] Đã xuất biểu đồ MAE theo khung thời gian: {bar_path}")
                 return
 
             base_model, explicit_version = parse_model_arg(args.model)

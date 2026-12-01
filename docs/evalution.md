@@ -205,56 +205,72 @@ Khi thực thi câu lệnh `python tests/test_evaluation.py`, terminal xuất ra
 
 ---
 
-## 6. Báo Cáo Kết Quả Thực Nghiệm Thực Tế (`evaluation_20261127`)
+## 6. Báo Cáo Kết Quả Thực Nghiệm Đồng Bộ (`evaluation_20261201`)
 
-Phần này tổng hợp, đối chiếu và nhận xét kết quả đánh giá thực tế trên **tập Test độc lập (`10.281` mẫu)** được lưu tại [`evalution_results/evaluation_20261127/`](../evalution_results/evaluation_20261127/). Trong đợt chạy mới nhất này, hệ thống đánh giá hai phiên bản của mô hình **Seq2Seq Attention LSTM** (`seq2seq_attention_v1` và `seq2seq_attention_v2`) trên thiết bị `cpu` (`batch_size = 64`, `warmup_runs = 10`, `benchmark_runs = 50`).
+Phần này tổng hợp, đối chiếu và nhận xét kết quả đánh giá công bằng (**Fair Comparison Protocol**) trên **tập Test độc lập (`10.281` mẫu)** cho **toàn bộ 7 phiên bản của 3 kiến trúc học sâu** (`seq2seq_lstm` v1–v3, `seq2seq_attention` v1–v2, `transformer` v1–v2), được chạy đồng loạt trên **cùng 1 thiết bị (`cpu`, `batch_size = 64`, `warmup_runs = 10`, `benchmark_runs = 50`)** và lưu tại [`evalution_results/evaluation_20261201/`](../evalution_results/evaluation_20261201/).
 
-### 6.1 Khác biệt cấu hình giữa hai phiên bản
-Theo tệp cấu hình lưu kèm tại `checkpoints/seq2seq_attention_v1/config.json` và `checkpoints/seq2seq_attention_v2/config.json`, cả hai phiên bản dùng chung kiến trúc (`input_dim=14`, `hidden_dim=128`, `num_layers=2`, `dropout=0.2`, `seq_len=168`, `pred_len=72`, `epochs=50`, `early_stopping_patience=7`, `learning_rate=0.001`), chỉ khác nhau ở chiến lược điều chỉnh tốc độ học:
-- **`seq2seq_attention_v1`:** `scheduler_type = "none"` (giữ nguyên learning rate cố định).
-- **`seq2seq_attention_v2`:** `scheduler_type = "ReduceLROnPlateau"` (`lr_patience = 3`, `lr_factor = 0.5`, `lr_min = 1e-05`).
+*(Lưu ý trình bày: Hai cột `loss_test` và `accuracy_test` trong CSV chỉ dùng để ghi đồng bộ TensorBoard và trùng giá trị lần lượt với `MSE` và `Within_Tolerance_Rate_Pct`, nên được lược bỏ khỏi các bảng báo cáo dưới đây để tránh trùng lặp.)*
 
-### 6.2 Tổng hợp chỉ số định lượng trên toàn tập Test (10.281 mẫu)
+### 6.1 Bảng đối đầu 3 kiến trúc (Phiên bản tốt nhất của mỗi họ mô hình)
 
-| Chỉ số đánh giá | Chỉ tiêu tham chiếu (Mục 3) | `seq2seq_attention_v1` | `seq2seq_attention_v2` | Chênh lệch (`v2` vs `v1`) | Nhận xét (`v2`) |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **MAE (°C)** | $\le 2.0^\circ\text{C}$ | `2.6807` | **`2.5503`** | `-0.1304°C` (tốt hơn) | **Đạt chuẩn ở 24h đầu (`1.76°C`)**; tăng dần ở ngày 2–3 |
-| **MSE (°C²)** | Càng nhỏ càng tốt | `11.9590` | **`10.8977`** | `-1.0613` (tốt hơn) | Cải thiện rõ rệt so với `v1` |
-| **RMSE (°C)** | $\le 2.5^\circ\text{C}$ | `3.4582` | **`3.3012`** | `-0.1570°C` (tốt hơn) | **Đạt chuẩn ở 24h đầu (`2.32°C`)**; tích lũy ở ngày 2–3 |
-| **Hệ số $R^2$** | $\ge 0.70$ | `0.8040` | **`0.8214`** | `+0.0174` (tốt hơn) | **ĐẠT kỳ vọng** (giải thích `82.14%` biến thiên; 24h đầu đạt `0.9117`) |
-| **Tỷ lệ dung sai $\le \pm 1.5^\circ\text{C}$** | $\ge 65.0\%$ | `37.26%` | **`39.13%`** | `+1.87%` (tốt hơn) | Cải thiện so với `v1`; khung 24h đầu đạt `53.54%` |
-| **Latency / Batch (64 mẫu, CPU)** | $\le 100\text{ ms}$ (GPU) | **`228.13 ms`** | `237.58 ms` | `+9.45 ms` | Đo trên **CPU** (mục tiêu `100 ms` đặt cho GPU) |
-| **Latency / Single Sample (CPU)** | $\le 5\text{ ms}$ (GPU) | `14.68 ms` | **`14.60 ms`** | `-0.08 ms` | Đo đơn lẻ trên **CPU** (chưa chạy trên GPU) |
-| **Latency Amortized / Sample (CPU)** | $\le 5\text{ ms}$ | **`3.56 ms`** | `3.71 ms` | `+0.15 ms` | **Đạt tốc độ cao** khi xử lý theo batch (`3.71 ms/mẫu`) |
-| **RAM tiến trình (RSS)** | $\le 2000\text{ MB}$ | **`585.36 MB`** | `585.84 MB` | `+0.48 MB` | **ĐẠT kỳ vọng** (tiết kiệm ~70% so với ngưỡng) |
-| **Peak GPU VRAM** | $\le 4000\text{ MB}$ | `0.0 MB` (CPU) | `0.0 MB` (CPU) | `—` | Chạy chế độ CPU |
+| Kiến trúc đại diện | Tham số (`Parameters`) | Dung lượng `.pth` | MAE (°C) | RMSE (°C) | $R^2$ | Dung sai $\le \pm 1.5^\circ\text{C}$ | Latency Batch (64 mẫu, CPU) | Latency Amortized / mẫu | Latency Single (CPU) | RAM RSS (MB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`seq2seq_attention_v2`** *(Tốt nhất)* | `371,586` | `4.27 MB` | **`2.5503`** | **`3.3012`** | **`0.8214`** | **`39.13%`** | `315.49 ms` | `4.93 ms` | `22.64 ms` | `521.63` |
+| **`seq2seq_lstm_v1`** *(Nhanh nhất)* | `273,025` | `3.14 MB` | `2.5891` | `3.3600` | `0.8150` | `38.78%` | **`43.74 ms`** | **`0.68 ms`** | **`7.85 ms`** | **`479.82`** |
+| **`transformer_v1`** | **`234,625`** | **`3.01 MB`** | `2.8050` | `3.6137` | `0.7860` | `35.24%` | `1853.08 ms` | `28.95 ms` | `177.36 ms` | `533.89` |
+| *Chỉ tiêu tham chiếu (Mục 3)* | — | — | *$\le 2.0^\circ\text{C}$* | *$\le 2.5^\circ\text{C}$* | *$\ge 0.70$* | *$\ge 65.0\%$* | *$\le 100\text{ ms}$ (GPU)* | *$\le 5\text{ ms}$* | *$\le 5\text{ ms}$ (GPU)* | *$\le 2000\text{ MB}$* |
+
+> **Nhận xét đối đầu 3 kiến trúc:**
+> - **Độ chính xác:** **`seq2seq_attention_v2`** dẫn đầu toàn diện trên mọi chỉ số (`MAE = 2.5503°C`, `RMSE = 3.3012°C`, $R^2 = 0.8214$, dung sai $\pm 1.5^\circ\text{C}$ đạt `39.13%`). Tiếp theo là `seq2seq_lstm_v1` (`MAE = 2.5891°C`), còn `transformer_v1` đứng thứ ba (`MAE = 2.8050°C`) do thiếu thiên kiến tuần tự (inductive bias) trên tập dữ liệu cỡ trung bình và chưa có đặc trưng mã hóa thời gian tuần hoàn (`sin/cos`).
+> - **Tốc độ & Tài nguyên (đo công bằng trên cùng CPU):** `seq2seq_lstm_v1` nhanh vượt trội (**`43.74 ms/batch`**, đạt ngưỡng $\le 100\text{ ms}$ ngay cả trên CPU), nhanh gấp **~7.2 lần** `seq2seq_attention_v2` (`315.49 ms/batch`) và **~42 lần** `transformer_v1` (`1853.08 ms/batch` do vòng lặp giải mã autoregressive $72$ bước kết hợp Multi-Head Attention). Cả 3 mô hình đều gọn nhẹ (`3.01–4.27 MB` checkpoint, `~480–540 MB` RAM RSS $\ll 2000\text{ MB}$).
+
+### 6.2 Ablation Study (`seq2seq_attention_v1` vs `v2`) & Tổng hợp toàn bộ 7 phiên bản
+
+Theo `checkpoints/seq2seq_attention_v1/config.json` và `checkpoints/seq2seq_attention_v2/config.json`, hai phiên bản dùng chung kiến trúc (`input_dim=14`, `hidden_dim=128`, `num_layers=2`, `dropout=0.2`, `lr=0.001`), chỉ khác ở chiến lược điều chỉnh tốc độ học (`v1`: `scheduler_type = "none"` vs `v2`: `scheduler_type = "ReduceLROnPlateau"`, `patience=3`, `factor=0.5`).
+
+| Mô hình & Phiên bản | MAE (°C) | RMSE (°C) | $R^2$ | Dung sai $\pm 1.5^\circ\text{C}$ | MAE `1–24h` | MAE `25–48h` | MAE `49–72h` | Latency Batch (CPU) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `seq2seq_attention_v1` | `2.6807` | `3.4582` | `0.8040` | `37.26%` | `1.8597` | `2.8524` | `3.3299` | `334.60 ms` |
+| **`seq2seq_attention_v2`** | **`2.5503`** | **`3.3012`** | **`0.8214`** | **`39.13%`** | **`1.7629`** | **`2.7160`** | **`3.1721`** | `315.49 ms` |
+| **`seq2seq_lstm_v1`** | `2.5891` | `3.3600` | `0.8150` | `38.78%` | `1.7935` | `2.7303` | `3.2436` | `43.74 ms` |
+| `seq2seq_lstm_v2` | `2.7355` | `3.5558` | `0.7928` | `36.93%` | `1.8936` | `2.8894` | `3.4235` | **`39.81 ms`** |
+| `seq2seq_lstm_v3` | `2.7050` | `3.5219` | `0.7967` | `37.49%` | `1.8719` | `2.8643` | `3.3787` | `40.35 ms` |
+| **`transformer_v1`** | `2.8050` | `3.6137` | `0.7860` | `35.24%` | `2.0544` | `2.9893` | `3.3712` | `1853.08 ms` |
+| `transformer_v2` | `2.9928` | `3.7854` | `0.7652` | `31.93%` | `2.3974` | `3.0580` | `3.5228` | `1871.54 ms` |
+
+- **Kết luận Ablation Study (`v2` vs `v1` trên `seq2seq_attention`):** Bật `ReduceLROnPlateau` giúp giảm `MAE` `-0.1304°C` (`-4.86%`), giảm `RMSE` `-0.1570°C` (`-4.54%`), tăng $R^2$ từ `0.8040` lên `0.8214` và cải thiện đồng đều trên cả 3 khung ngày dự báo.
 
 ### 6.3 Phân rã sai số theo từng khung thời gian dự báo (1–24h, 25–48h, 49–72h)
 
-| Khung dự báo | Chỉ số | `seq2seq_attention_v1` | `seq2seq_attention_v2` | Nhận xét |
-| :--- | :--- | :---: | :---: | :--- |
-| **Ngày 1 (`1–24h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `1.8597°C` / `2.4457°C` / `0.9016` / `51.86%` | **`1.7629°C` / `2.3171°C` / `0.9117` / `53.54%`** | Đạt chuẩn `MAE <= 2.0°C`, `RMSE <= 2.5°C`, `R2 >= 0.70` |
-| **Ngày 2 (`25–48h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `2.8524°C` / `3.5784°C` / `0.7900` / `32.61%` | **`2.7160°C` / `3.4168°C` / `0.8086` / `34.63%`** | Sai số tăng rõ rệt so với ngày 1 |
-| **Ngày 3 (`49–72h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `3.3299°C` / `4.1342°C` / `0.7212` / `27.29%` | **`3.1721°C` / `3.9559°C` / `0.7448` / `29.22%`** | Dự báo xa nhất nên độ bất định lớn nhất |
+| Khung dự báo | Chỉ số | `seq2seq_lstm_v1` | `seq2seq_attention_v2` | `transformer_v1` | Nhận xét |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Ngày 1 (`1–24h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `1.7935°C` / `2.3745°C` / `0.9072` / `53.16%` | **`1.7629°C` / `2.3171°C` / `0.9117` / `53.54%`** | `2.0544°C` / `2.6788°C` / `0.8819` / `47.03%` | Cả 2 mô hình LSTM đều **đạt chuẩn `MAE <= 2.0°C`, `RMSE <= 2.5°C`, $R^2 > 0.90$** |
+| **Ngày 2 (`25–48h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `2.7303°C` / `3.4531°C` / `0.8045` / `34.86%` | **`2.7160°C` / `3.4168°C` / `0.8086` / `34.63%`** | `2.9893°C` / `3.7486°C` / `0.7696` / `30.81%` | Sai số tăng dần do tích lũy lỗi dự báo nối tiếp |
+| **Ngày 3 (`49–72h`)** | `MAE` / `RMSE` / `R2` / `Acc ±1.5°C` | `3.2436°C` / `4.0383°C` / `0.7340` / `28.32%` | **`3.1721°C` / `3.9559°C` / `0.7448` / `29.22%`** | `3.3712°C` / `4.2365°C` / `0.7073` / `27.89%` | Độ bất định thời tiết lớn nhất nhưng $R^2$ vẫn giữ $> 0.70$ |
 
-> **Nhận xét xu hướng sai số:** Cả hai phiên bản đều thể hiện rõ quy luật tự nhiên của dự báo chuỗi thời gian đa bước (Autoregressive Multi-step Forecasting): sai số tích lũy dần theo độ dài dự báo. Ở khung ngắn hạn **24 giờ đầu tiên**, mô hình hoạt động rất tốt ($R^2 > 0.91$, `MAE = 1.76°C` đạt ngưỡng $\le 2.0^\circ\text{C}$), nhưng khi kéo dài sang **ngày 2 và ngày 3**, sai số `MAE` tăng lên `2.72°C` và `3.17°C`, kéo chỉ số trung bình chung cả 72 giờ vượt ngưỡng `2.0°C`.
+> **Nhận xét xu hướng sai số:** Cả 3 kiến trúc đều thể hiện quy luật tự nhiên của dự báo chuỗi thời gian đa bước (Autoregressive Multi-step Forecasting): ở **24 giờ đầu tiên**, `seq2seq_attention_v2` đạt `MAE = 1.76°C`, `RMSE = 2.32°C`, $R^2 = 0.9117$ (vượt chuẩn tham chiếu), sau đó sai số tích lũy dần sang ngày 2 (`2.72°C`) và ngày 3 (`3.17°C`).
 
 ### 6.4 Phân tích trực quan từ biểu đồ thực nghiệm
 
-1. **Biểu đồ dự báo chuỗi 72 giờ (`*_sample_0_forecast.png`):**
-   - Trong [biểu đồ dự báo của `v1`](../evalution_results/evaluation_20261127/seq2seq_attention_v1_sample_0_forecast.png) và [biểu đồ dự báo của `v2`](../evalution_results/evaluation_20261127/seq2seq_attention_v2_sample_0_forecast.png), đường dự báo (nét đứt đỏ) bắt kịp tốt **chu kỳ ngày – đêm 24 giờ** (lên đỉnh vào khoảng giờ +22, +47, +69 và xuống đáy vào khoảng giờ +14, +37).
-   - **Điểm cải thiện của `v2` so với `v1`:** Ở đỉnh ngày 1 (~+22h), đỉnh ngày 2 (~+47h) và đỉnh ngày 3 (~+69h), `v2` bám sát biên độ thực tế hơn (ví dụ tại đỉnh +47h, `v1` vọt lên gần `15°C` so với thực tế `~10.3°C`, trong khi `v2` giảm độ vọt lố xuống còn `~13.1°C`).
-   - **Hạn chế còn tồn tại:** Tại các điểm đáy nhiệt độ thấp ban đêm (quanh +14h và +37h), cả `v1` và `v2` đều có xu hướng dự báo cao hơn thực tế (nhiệt độ thực xuống `~1–2.7°C` nhưng dự báo chỉ xuống `~5.7–6.4°C`), làm phần lớn các giờ ban đêm vượt ra ngoài dải dung sai tô mờ $\pm 1.5^\circ\text{C}$.
+1. **Biểu đồ ghép đối đầu 3 kiến trúc & MAE theo khung thời gian:**
+   - Trong [biểu đồ so sánh 3 mô hình trên Sample #0](../evalution_results/evaluation_20261201/comparison_3models_sample_0_forecast.png) và [biểu đồ cột MAE theo horizon](../evalution_results/evaluation_20261201/comparison_3models_horizon_mae.png), cả 3 kiến trúc đều bám sát **chu kỳ ngày – đêm 24 giờ**. `seq2seq_attention_v2` và `seq2seq_lstm_v1` bám sát đỉnh ban ngày tốt hơn, trong khi `transformer_v1` có xu hướng vọt lố nhẹ ở đỉnh (+23h, +47h, +72h).
+   - Tại các đáy nhiệt độ lạnh ban đêm (+14h, +37h), cả 3 mô hình đều dự báo cao hơn thực tế (`~5.7–6.4°C` so với thực tế `~1.0–2.7°C`), làm giảm tỷ lệ giờ lọt trong dải dung sai $\pm 1.5^\circ\text{C}$.
 
-2. **Bản đồ nhiệt Attention (`*_attention_heatmap.png`):**
-   - Ở [`seq2seq_attention_v1_attention_heatmap.png`](../evalution_results/evaluation_20261127/seq2seq_attention_v1_attention_heatmap.png), dải trọng số chú ý nằm trong khoảng rất hẹp (`0.0054 – 0.0066`, tiệm cận mức chia đều $1/168 \approx 0.00595$) và các dải màu gần như **thẳng đứng đồng nhất** từ bước tương lai `1` đến `72`. Điều này cho thấy cơ chế Attention ở `v1` gần như giữ một phân phối chú ý tĩnh lên một vài mốc quá khứ cố định (quanh giờ `~68`, `~40`, `~86`), chưa linh hoạt thay đổi theo từng bước giải mã.
-   - Ở [`seq2seq_attention_v2_attention_heatmap.png`](../evalution_results/evaluation_20261127/seq2seq_attention_v2_attention_heatmap.png), biên độ phân hóa trọng số rộng gấp đôi (`0.0040 – 0.0080`) và bắt đầu hình thành các **nhịp sáng – tối biến thiên theo trục dọc** (khi bước dự báo tương lai dịch chuyển theo chu kỳ, cường độ chú ý tại các cột quá khứ cũng tăng giảm theo nhịp). Tuy nhiên, bản đồ nhiệt vẫn chưa tạo thành các đường chéo sắc nét cách đều đúng 24 giờ như kỳ vọng lý tưởng ở Mục 3.
+2. **Phân tích ca lỗi nặng nhất (Worst-case) — Lý giải `RMSE > MAE`:**
+   - Ở [biểu đồ Worst-case Sample #9638 của `seq2seq_attention_v2`](../evalution_results/evaluation_20261201/seq2seq_attention_v2_worst_case_sample_9638_forecast.png) (`MAE = 7.45°C`, `RMSE = 7.99°C`), thực tế xảy ra một đợt **không khí lạnh đột ngột (cold front)** kéo nhiệt độ từ `+5.5°C` rơi sâu xuống `-7.7°C` trong 3 ngày. Mô hình vẫn giữ đúng **nhịp dao động ngày – đêm**, nhưng dự báo mức nền quanh `+3°C` đến `+7°C` do không có dữ liệu dự báo quy mô lớn ngoài trạm (synoptic weather / áp suất diện rộng). Các ca biến đổi cực đoan như vậy bị bình phương sai số trong `RMSE`, lý giải trực tiếp vì sao `RMSE (3.30°C)` lớn hơn `MAE (2.55°C)`.
 
-### 6.5 Kết luận và đề xuất cải tiến cho đợt chạy tiếp theo
-- **Kết luận chính:** Việc bật **`ReduceLROnPlateau` ở `seq2seq_attention_v2`** đã mang lại cải thiện nhất quán trên **toàn bộ các chỉ số chất lượng** (`MAE` giảm `4.86%`, `RMSE` giảm `4.54%`, $R^2$ tăng từ `0.8040` lên `0.8214`, và tỷ lệ dung sai tăng ở cả 3 ngày dự báo). Mô hình đạt tiêu chuẩn ở khả năng giải thích xu hướng ($R^2 = 0.8214 \ge 0.70$) và bộ nhớ RAM gọn nhẹ (`~585.8 MB <= 2000 MB`).
-- **Khoảng trống cần hoàn thiện:**
-  1. Thư mục `evaluation_20261127` hiện mới chạy đánh giá cho 2 phiên bản của `seq2seq_attention`, chưa bao gồm `seq2seq_lstm` và `transformer` để lập bảng đối đầu đầy đủ giữa 3 kiến trúc.
-  2. Độ trễ suy luận (`~237 ms/batch`, `~14.6 ms/sample`) hiện đo trên **CPU**; cần đo lại trên **GPU (CUDA)** để đánh giá đúng năng lực đáp ứng ngưỡng $\le 100\text{ ms/batch}$ và $\le 5\text{ ms/sample}$.
-  3. Để kéo `MAE` tổng thể xuống $\le 2.0^\circ\text{C}$ và cải thiện tỷ lệ $\pm 1.5^\circ\text{C}$ ở ngày 2–3 (nhất là các đáy nhiệt độ ban đêm), có thể thử nghiệm: (i) dùng `CosineAnnealingLR` hoặc điều chỉnh `teacher_forcing_decay`, (ii) tăng `hidden_dim` / bổ sung đặc trưng thời gian tuần hoàn (`sin/cos` của giờ trong ngày và ngày trong năm), hoặc (iii) đối chiếu với `transformer` có khả năng chú ý trực tiếp không bị suy giảm theo bước đệ quy.
+3. **Bản đồ nhiệt Attention (`*_attention_heatmap.png`):**
+   - Ở [`seq2seq_attention_v1_attention_heatmap.png`](../evalution_results/evaluation_20261201/seq2seq_attention_v1_attention_heatmap.png), dải trọng số chú ý hẹp (`0.0054 – 0.0066`, tiệm cận chia đều $1/168 \approx 0.00595$) và các dải màu gần như thẳng đứng đồng nhất.
+   - Ở [`seq2seq_attention_v2_attention_heatmap.png`](../evalution_results/evaluation_20261201/seq2seq_attention_v2_attention_heatmap.png), biên độ phân hóa trọng số rộng gấp đôi (`0.0040 – 0.0080`) và xuất hiện các **nhịp sáng – tối biến thiên theo trục dọc** theo chu kỳ ngày/đêm, dù chưa tạo thành đường chéo sắc nét đúng bội số 24h.
+
+### 6.5 Kết luận và đề xuất cải tiến
+- **Kết luận chính:**
+  - **`seq2seq_attention_v2`** là mô hình tốt nhất về **độ chính xác** (`MAE = 2.55°C`, `24h đầu = 1.76°C`, $R^2 = 0.8214$) và tính giải thích qua Attention Heatmap.
+  - **`seq2seq_lstm_v1`** là lựa chọn tối ưu về **hiệu năng suy luận trên CPU** (`43.74 ms/batch`, `0.68 ms/mẫu`, chỉ kém Attention `0.039°C` MAE).
+  - Tất cả 3 kiến trúc đều đạt chuẩn giải thích xu hướng ($R^2 \ge 0.70$) và cực kỳ gọn nhẹ về bộ nhớ (`RAM ~480–540 MB <= 2000 MB`, checkpoint `3.0–4.3 MB`).
+- **Đề xuất cải tiến (Future Work):**
+  1. Đo lại độ trễ trên **GPU (CUDA)** để xác nhận `Peak_VRAM_MB` và ngưỡng tốc độ $\le 100\text{ ms/batch}$ cho `seq2seq_attention` và `transformer`.
+  2. Bổ sung đặc trưng mã hóa thời gian tuần hoàn (`Day sin/cos`, `Year sin/cos`) và vector gió 2D ($W_x, W_y$) để giúp mô hình (đặc biệt là `Transformer`) nắm bắt tốt hơn biên độ ngày/đêm và các đợt rét đậm mùa đông.
+  3. Thử nghiệm `CosineAnnealingLR` hoặc kiến trúc chuyên biệt cho chuỗi thời gian dài (PatchTST / DLinear / Informer) nhằm giảm tích lũy sai số ở ngày 2–3.
 
 
